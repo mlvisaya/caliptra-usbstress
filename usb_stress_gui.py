@@ -99,6 +99,28 @@ class Application:
         )
         editor.pack(anchor="w", pady=6)
         self.editors.append((editor, "normal"))
+        skip_ep1 = tk.BooleanVar()
+        self.variables["sweep_skip_ep1"] = skip_ep1
+        editor = ttk.Checkbutton(
+            setup, text="Endpoint sweep: exclude profiles using OUT1 or IN1",
+            variable=skip_ep1,
+        )
+        editor.pack(anchor="w", pady=6)
+        self.editors.append((editor, "normal"))
+        sweep_options = ttk.LabelFrame(setup, text="Endpoint sweep filters", padding=4)
+        sweep_options.pack(fill="x", pady=4)
+        for column, (name, label, choices) in enumerate((
+                ("sweep_pairing", "Pairing: same = EPx OUT / EPx IN",
+                 ("any", "same", "different")),
+                ("sweep_traffic", "Traffic: mixed = bulk/interrupt or interrupt/bulk",
+                 ("all", "bulk", "interrupt", "mixed")))):
+            variable = tk.StringVar()
+            self.variables[name] = variable
+            ttk.Label(sweep_options, text=label).grid(row=0, column=column, padx=4, sticky="w")
+            editor = ttk.Combobox(sweep_options, textvariable=variable,
+                                 values=choices, state="readonly")
+            editor.grid(row=1, column=column, padx=4, sticky="ew")
+            self.editors.append((editor, "readonly"))
         ttk.Label(setup, text="Source/sink means OUT is discarded and IN returns zeros. Loopback must echo bytes.\n"
                   "CST1 is a cooperative test-firmware protocol, not a USB standard. Do not target production storage.",
                   foreground="#8b4513").pack(anchor="w")
@@ -248,14 +270,14 @@ class Application:
 
     def select_tests(self) -> None:
         for name, variable in self.test_variables.items():
-            variable.set(name in self.compatible() and name != "port_cycle")
+            variable.set(name in self.compatible() and name not in ("port_cycle", "endpoint_sweep"))
 
     def collect(self) -> Settings:
         settings = Settings()
         for item in fields(settings):
             if item.name == "tests":
                 value = [name for name, variable in self.test_variables.items() if variable.get()]
-            elif item.name == "allow_data_tests":
+            elif item.name in ("allow_data_tests", "sweep_skip_ep1"):
                 value = self.variables[item.name].get()
             else:
                 value = self.variables[item.name].get().strip()
@@ -263,7 +285,8 @@ class Application:
                     value = [int(part.strip(), 0) for part in value.split(",")]
                 elif item.name in ("duration", "discovery_timeout"):
                     value = float(value)
-                elif item.name not in ("profile", "serial_number", "behavior"):
+                elif item.name not in ("profile", "serial_number", "behavior",
+                                       "sweep_pairing", "sweep_traffic"):
                     value = None if item.name in ("bus", "address") and not value else int(value, 0)
             setattr(settings, item.name, value)
         settings.validate()

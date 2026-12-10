@@ -10,7 +10,8 @@ from pathlib import Path
 
 
 CST1_TESTS = ("control", "bulk", "loopback", "halt", "alternate", "duplex", "soak",
-              "chapter9", "queued_bulk", "queued_control", "cancel", "port_cycle", "descriptors")
+              "chapter9", "queued_bulk", "queued_control", "cancel", "port_cycle", "descriptors",
+              "endpoint_sweep")
 GENERIC_TESTS = ("descriptors", "bulk", "loopback", "halt", "alternate", "duplex",
                  "soak", "queued_bulk")
 SOURCE_TESTS = {"bulk", "halt", "alternate", "duplex", "queued_bulk"}
@@ -33,6 +34,9 @@ class Settings:
     in_endpoint: int = 0x81
     behavior: str = "source_sink"
     allow_data_tests: bool = False
+    sweep_skip_ep1: bool = False
+    sweep_pairing: str = "any"
+    sweep_traffic: str = "all"
     tests: list[str] = field(default_factory=lambda: ["descriptors"])
     iterations: int = 4
     sizes: list[int] = field(default_factory=lambda: [1, 63, 64, 65, 511, 512, 513, 4096])
@@ -76,6 +80,12 @@ class Settings:
             raise ValueError("serial_number must be a string")
         if type(self.allow_data_tests) is not bool:
             raise ValueError("allow_data_tests must be boolean")
+        if type(self.sweep_skip_ep1) is not bool:
+            raise ValueError("sweep_skip_ep1 must be boolean")
+        if self.sweep_pairing not in ("any", "same", "different"):
+            raise ValueError("sweep_pairing must be any, same or different")
+        if self.sweep_traffic not in ("all", "bulk", "interrupt", "mixed"):
+            raise ValueError("sweep_traffic must be all, bulk, interrupt or mixed")
         if self.behavior not in ("source_sink", "loopback"):
             raise ValueError("behavior must be source_sink or loopback")
         for name in ("duration", "discovery_timeout"):

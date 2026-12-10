@@ -27,7 +27,8 @@ if TYPE_CHECKING:
 OUT = 0x01
 IN = 0x81
 TESTS = ("control", "bulk", "loopback", "halt", "alternate", "duplex", "soak")
-ADVANCED_TESTS = ("chapter9", "queued_bulk", "queued_control", "cancel", "port_cycle", "descriptors")
+ADVANCED_TESTS = ("chapter9", "queued_bulk", "queued_control", "cancel", "port_cycle", "descriptors",
+                  "endpoint_sweep")
 SUPPORTED_TESTS = TESTS + ADVANCED_TESTS
 T = TypeVar("T")
 
@@ -59,7 +60,8 @@ class Capabilities:
         )
         if magic != b"CST1" or version != 1:
             raise StressError("Device is not the CST1 stress ROM; no bulk tests will be sent")
-        if mode not in (0, 1) or alternate not in (0, 1):
+        if (mode not in (0, 1) or alternate > 85
+                or (alternate not in (0, 1) and not features & 0x10)):
             raise StressError("Invalid stress mode/alternate setting")
         if speed not in (1, 2) or packet != (64 if speed == 1 else 512):
             raise StressError(f"Invalid speed/packet size: {speed}/{packet}")
@@ -201,6 +203,38 @@ class PyUsbTransport:
         return self._call(lambda: self.device.write(
             self.settings.out_endpoint, data, timeout=self.timeout_ms))
 
+    def endpoint_read(self, endpoint: int, length: int) -> bytes:
+        return bytes(self._call(lambda: self.device.read(endpoint, length, timeout=self.timeout_ms)))
+
+    def endpoint_write(self, endpoint: int, data: bytes) -> int:
+        return self._call(lambda: self.device.write(endpoint, data, timeout=self.timeout_ms))
+
+    def select_endpoint_profile(self, profile) -> int:
+        try:
+            cached = self.device.get_active_configuration()[
+                (self.settings.interface, profile.alternate)]
+        except (KeyError, ValueError) as error:
+            raise StressError(f"Alternate {profile.alternate} was not advertised") from error
+        endpoints = {ep.bEndpointAddress: ep for ep in cached}
+        packet = None
+        for address, kind in [(profile.out_endpoint, profile.out_type),
+                              (profile.in_endpoint | 0x80, profile.in_type)]:
+            endpoint = endpoints.get(address)
+            if endpoint is None or endpoint.bmAttributes & 3 != kind:
+                raise StressError(f"Alternate {profile.alternate} lacks endpoint {address:#x}/{kind}")
+            if packet is not None and packet != endpoint.wMaxPacketSize:
+                raise StressError("Profile directions have unequal packet sizes")
+            packet = endpoint.wMaxPacketSize
+        if packet not in (64, 512):
+            raise StressError(f"Unsupported endpoint-sweep packet size: {packet}")
+        self.set_alternate(profile.alternate)
+        status = self.control_read(0x63, 8)
+        expected = bytes([profile.out_endpoint, profile.in_endpoint,
+                          profile.out_type, profile.in_type, profile.alternate])
+        if len(status) != 8 or status[3:] != expected:
+            raise StressError(f"SET_INTERFACE did not commit profile: {status.hex()}")
+        return packet
+
     def set_alternate(self, alternate: int) -> None:
         self._call(lambda: self.device.set_interface_altsetting(
             interface=self.settings.interface, alternate_setting=alternate))
@@ -307,10 +341,18 @@ def subtest_names(name: str, settings: Settings) -> list[str]:
         "port_cycle": ["Pre-cycle marker", "Native port cycle", "Reset state / cleared marker",
                        "Post-cycle control", "Post-cycle loopback / accounting"],
         "descriptors": ["Device descriptor / identity", "Configuration descriptor chains"],
+        "endpoint_sweep": [],
     }[name]
 
 
 class Suite:
+    def endpoint_sweep(self) -> dict:
+        from usb_stress_endpoints import sweep
+        return sweep(self.transport, self.iterations, self.seed, self.subtest,
+                     skip_ep1=self.settings.sweep_skip_ep1,
+                     pairing=self.settings.sweep_pairing,
+                     traffic=self.settings.sweep_traffic)
+
     def __init__(self, transport: Transport, iterations: int, sizes: list[int], seed: int,
                  duration: float, queue_depth: int = 8, settings: Settings | None = None):
         self.transport = transport
@@ -818,7 +860,8 @@ def run(settings: Settings, report_path: Path | None = None, progress_events: bo
                                  "isolated device bus reset (port cycle is separate)",
                                  "selective unlink within a running queue",
                                  "raw Chapter 9 requests intercepted/rewritten by the OS driver",
-                                 "interrupt/isochronous and suspend/remote wakeup"],
+                                 "isochronous and suspend/remote wakeup",
+                                 "interrupt traffic outside endpoint_sweep"],
     }
     transport = None
     result = 1
@@ -912,6 +955,12 @@ def main() -> int:
     parser.add_argument("--behavior", choices=("source_sink", "loopback"))
     parser.add_argument("--allow-data-tests", action="store_true", default=None,
                         help="Authorize data writes and state changes to a cooperative generic device")
+    parser.add_argument("--sweep-skip-ep1", action="store_true", default=None,
+                        help="Skip endpoint-sweep profiles with OUT1 or IN1")
+    parser.add_argument("--sweep-pairing", choices=("any", "same", "different"),
+                        help="Endpoint sweep: same-number pairs, different-number pairs, or either")
+    parser.add_argument("--sweep-traffic", choices=("all", "bulk", "interrupt", "mixed"),
+                        help="Endpoint sweep: bulk/bulk, interrupt/interrupt, mixed directions, or all")
     parser.add_argument("--sizes")
     parser.add_argument("--tests", help="Comma-separated tests: " + ",".join(SUPPORTED_TESTS))
     parser.add_argument("--report", type=Path)
