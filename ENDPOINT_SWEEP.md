@@ -2,8 +2,8 @@
 
 ## Runtime reset-handshake validation (2026-12-10)
 
-With the SDK's opt-in runtime feature `test-usb-interrupt-toggle-reset` and
-the version 5 fixed-direction/same-number descriptor table, both MCUs passed
+With the SDK's interrupt DATA0-reset handshake and the version 5
+fixed-direction/same-number descriptor table, both MCUs passed
 all 84 endpoint-sweep profiles: seed 19 with one payload iteration and seed 20
 with two. Each run included all 56 same-number and 28 different-number profiles,
 all four bulk/interrupt combinations (21 profiles each), and EP1.
@@ -14,6 +14,10 @@ alternate teardown/recovery. No filters/skips were applied. Tests ran one MCU
 at a time; this does not establish concurrent/full-speed/reconnect coverage.
 Earlier failure observations below refer to images without the corrected
 interrupt encoding and reset handshake. Earlier handoff ZIPs are unchanged.
+The handshake is now automatic for interrupt endpoints in new SDK builds;
+the temporary workaround enable/bypass flags are no longer required or supported.
+Fresh runtime builds without those flags passed both full runs again on both
+MCUs (84/84 profiles per device/run).
 
 ## Combined same/different profiles (version 5)
 
