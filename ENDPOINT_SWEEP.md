@@ -1,5 +1,20 @@
 # Experimental CST1 static endpoint sweep
 
+## Runtime reset-handshake validation (2026-12-10)
+
+With the SDK's opt-in runtime feature `test-usb-interrupt-toggle-reset` and
+the version 5 fixed-direction/same-number descriptor table, both MCUs passed
+all 84 endpoint-sweep profiles: seed 19 with one payload iteration and seed 20
+with two. Each run included all 56 same-number and 28 different-number profiles,
+all four bulk/interrupt combinations (21 profiles each), and EP1.
+
+The zero-length case temporarily disabled during debugging is restored:
+full HS sweep lengths are 0, 1, 511, 512 and 513, followed by halt/clear and
+alternate teardown/recovery. No filters/skips were applied. Tests ran one MCU
+at a time; this does not establish concurrent/full-speed/reconnect coverage.
+Earlier failure observations below refer to images without the corrected
+interrupt encoding and reset handshake. Earlier handoff ZIPs are unchanged.
+
 ## Combined same/different profiles (version 5)
 
 The combined firmware retains different-number alternates 2-29: OUT1/IN2,
@@ -18,7 +33,8 @@ Different-number coverage is the seven existing adjacent pairs, not all x/y
 permutations. Build both MCU runtimes with `test-usb-fixed-endpoint-directions`
 (MCU1 loader option `--fixed-endpoint-directions`).
 
-The expanded table has software tests and builds. On HTG940, both MCUs were
+The expanded table has software tests and builds. Before the EPCONFIG/reset
+correction, on HTG940 both MCUs were
 verified live with 86 alternates and 1,973 descriptor bytes. With Windows/PyUSB,
 seed 19, one iteration, EP1 included and each MCU tested separately:
 
@@ -118,7 +134,7 @@ python usb_stress.py --profile cst1 --vendor-id 0x0424 --product-id 0x0007 \
 Add `--sweep-skip-ep1` to test only EP2/EP2 on version 4 firmware.
 Changing GUI filters does not add endpoint profiles to older firmware.
 
-Current HTG940 validation: Windows sees the full static alternate table on
+Historical HTG940 validation before the correction: Windows sees the full static alternate table on
 both MCUs, but interrupt OUT fails with pipe/timeout errors; additional bulk
 testing also observed an intermittent short-payload mismatch. The sweep fails
 explicitly and restores alternate 1; full endpoint qualification is pending.
