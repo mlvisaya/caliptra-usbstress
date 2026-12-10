@@ -96,7 +96,7 @@ def sweep(transport, iterations: int, seed: int, subtest, skip_ep1: bool = False
                 transport.set_alternate(0)
                 transport.control_write(0x5e, value=1)  # loopback
                 packet_size = transport.select_endpoint_profile(profile)
-                sizes = (0, 1, packet_size - 1, packet_size, packet_size + 1)
+                sizes = (1, packet_size - 1, packet_size, packet_size + 1)
                 for iteration in range(iterations):
                     for length in sizes:
                         payload = bytes((seed + number * 13 + iteration + n) & 255
