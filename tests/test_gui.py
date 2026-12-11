@@ -19,6 +19,12 @@ from usb_stress_discovery import DiscoveredDevice
 
 
 class GuiTests(unittest.TestCase):
+    def test_random_length_test_is_selectable_in_cst1(self):
+        self.app.apply(Settings.cst1(vendor_id=0x424, product_id=7,
+                                    tests=["length_randomization"]))
+        self.assertEqual(self.app.collect().tests, ["length_randomization"])
+        self.assertEqual(str(self.app.test_buttons["length_randomization"]["state"]), "normal")
+
     def test_iso_loopback_is_explicitly_selectable_but_not_selected_by_select_all(self):
         self.app.apply(Settings.cst1(vendor_id=0x424, product_id=7, tests=["iso_loopback"]))
         self.assertEqual(self.app.collect().tests, ["iso_loopback"])

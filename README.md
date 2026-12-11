@@ -183,6 +183,12 @@ All generic test names plus:
 | `cancel` | NAK-blocked single/queued IN and OUT cancellation, counters, and recovery after pipe reinitialization |
 | `port_cycle` | Native Windows `UsbK_ResetDevice`, cleared firmware marker, and new control/loopback traffic |
 | `iso_loopback` | HTG-only isolated ISO EP1 OUT/IN: one 512-byte packet, EP0 echo-readiness handshake, per-packet status and exact payload validation |
+| `length_randomization` | Bulk loopback with ZLP, packet-boundary and seeded random workload lengths through four packets; exact payload and byte/packet accounting |
+
+`length_randomization` is available as a CST1 GUI checkbox or CLI test. It uses
+the selected seed and iteration count, with 16 random workloads per iteration
+in addition to mandatory boundaries. It does not claim larger ISO,
+high-bandwidth or OCP recovery-arbiter coverage.
 
 `iso_loopback` is an explicit GUI/CLI selection and is not included by
 **Select compatible tests**. It always sends one packet per direction,

@@ -28,7 +28,7 @@ OUT = 0x01
 IN = 0x81
 TESTS = ("control", "bulk", "loopback", "halt", "alternate", "duplex", "soak")
 ADVANCED_TESTS = ("chapter9", "queued_bulk", "queued_control", "cancel", "port_cycle", "descriptors",
-                  "endpoint_sweep", "iso_loopback")
+                  "endpoint_sweep", "iso_loopback", "length_randomization")
 SUPPORTED_TESTS = TESTS + ADVANCED_TESTS
 T = TypeVar("T")
 
@@ -369,10 +369,44 @@ def subtest_names(name: str, settings: Settings) -> list[str]:
         "descriptors": ["Device descriptor / identity", "Configuration descriptor chains"],
         "endpoint_sweep": [],
         "iso_loopback": ["Single 512-byte ISO OUT / readiness / IN echo"],
+        "length_randomization": ["Select loopback mode", "Boundary and seeded random lengths",
+                                 "Byte accounting"],
     }[name]
 
 
 class Suite:
+    def length_randomization(self) -> dict:
+        self.select_mode(1)
+        packet = self.caps.packet_size
+        boundaries = list(dict.fromkeys((0, 1, 63, 64, 65, packet - 1, packet,
+                                        packet + 1, 4 * packet)))
+        state = self.seed
+        total = packets = cases = 0
+        with self.subtest("Boundary and seeded random lengths"):
+            for _ in range(self.iterations):
+                lengths = list(boundaries)
+                for _ in range(16):
+                    state = (1664525 * state + 1013904223) & 0xffffffff
+                    lengths.append(state % (4 * packet + 1))
+                for length in lengths:
+                    data = pattern(self.seed + cases, length)
+                    for offset in range(0, max(1, length), packet):
+                        chunk = data[offset:offset + packet]
+                        self.write(chunk)
+                        check_data(self.transport.bulk_read(packet), chunk,
+                                   f"random length {length}@{offset}")
+                        packets += 1
+                    total += length
+                    cases += 1
+            actual = self.stats()
+            if actual[2:] != (packets, packets):
+                raise StressError(f"Random-length packet counters disagree: {actual[2:]}, "
+                                  f"expected {(packets, packets)}")
+        return dict(self.checked_counters(total, total), seed=self.seed, cases=cases,
+                    boundary_lengths=boundaries, random_cases_per_iteration=16,
+                    packet_size=packet, packets_each_direction=packets,
+                    coverage="Bulk workload lengths; not ISO/high-bandwidth or OCP recovery")
+
     def iso_loopback(self) -> dict:
         if not self.caps.features & 0x20:
             raise StressError("Firmware does not advertise isolated ISO loopback support")

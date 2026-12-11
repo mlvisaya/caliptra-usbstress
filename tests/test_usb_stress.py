@@ -66,7 +66,7 @@ class Device:
                     raise usb_stress.StressError("loopback must respect finite device buffer")
                 self.queue += data
             self.counters[0] += len(data)
-            self.counters[2] += (len(data) + self.packet - 1) // self.packet
+            self.counters[2] += max(1, (len(data) + self.packet - 1) // self.packet)
             return len(data) - int(self.short_write)
 
     def bulk_read(self, length):
@@ -82,7 +82,7 @@ class Device:
                 data = self.queue[:length]
                 self.queue = self.queue[length:]
             self.counters[1] += len(data)
-            self.counters[3] += (len(data) + self.packet - 1) // self.packet
+            self.counters[3] += max(1, (len(data) + self.packet - 1) // self.packet)
             if self.corrupt and data:
                 data = bytes([data[0] ^ 1]) + data[1:]
             return data
@@ -165,6 +165,37 @@ class Device:
 
 
 class StressTests(unittest.TestCase):
+    def test_random_lengths_cover_boundaries_zlp_and_reproducible_packet_accounting(self):
+        for packet in (64, 512):
+            reports = []
+            for _ in range(2):
+                device = Device(packet)
+                suite = usb_stress.Suite(device, 2, [1], 29, 0.01)
+                reports.append(suite.length_randomization())
+            self.assertEqual(reports[0], reports[1])
+            self.assertTrue({0, 1, packet - 1, packet, packet + 1, 4 * packet}
+                            <= set(reports[0]["boundary_lengths"]))
+            self.assertEqual(reports[0]["cases"],
+                             2 * (len(reports[0]["boundary_lengths"]) + 16))
+            self.assertEqual(reports[0]["device_out_packets"],
+                             reports[0]["packets_each_direction"])
+            self.assertEqual(reports[0]["device_in_packets"],
+                             reports[0]["packets_each_direction"])
+
+    def test_random_lengths_reject_corruption_short_writes_and_bad_packet_counts(self):
+        for failure in ("corrupt", "short_write", "packet_count"):
+            device = Device()
+            if failure == "packet_count":
+                read = device.control_read
+                device.control_read = lambda request, length: (
+                    struct.pack("<IIII", *device.counters[:2], 0, 0)
+                    if request == 0x5f else read(request, length))
+            else:
+                setattr(device, failure, True)
+            suite = usb_stress.Suite(device, 1, [1], 29, 0.01)
+            with self.subTest(failure=failure), self.assertRaises(usb_stress.StressError):
+                suite.length_randomization()
+
     def suite(self, device):
         return usb_stress.Suite(device, 2, [1, 63, 64, 65, 511, 512, 513, 4096], 19, 0.01)
 
