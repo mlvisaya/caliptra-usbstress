@@ -272,7 +272,8 @@ class Application:
     def select_tests(self) -> None:
         for name, variable in self.test_variables.items():
             variable.set(name in self.compatible() and name not in ("port_cycle", "endpoint_sweep",
-                                                                    "iso_loopback"))
+                                                                    "iso_loopback",
+                                                                    "interrupt_registers"))
 
     def collect(self) -> Settings:
         settings = Settings()

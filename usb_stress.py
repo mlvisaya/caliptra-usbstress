@@ -28,7 +28,7 @@ OUT = 0x01
 IN = 0x81
 TESTS = ("control", "bulk", "loopback", "halt", "alternate", "duplex", "soak")
 ADVANCED_TESTS = ("chapter9", "queued_bulk", "queued_control", "cancel", "port_cycle", "descriptors",
-                  "endpoint_sweep", "iso_loopback", "length_randomization")
+                  "endpoint_sweep", "iso_loopback", "length_randomization", "interrupt_registers")
 SUPPORTED_TESTS = TESTS + ADVANCED_TESTS
 T = TypeVar("T")
 
@@ -371,10 +371,61 @@ def subtest_names(name: str, settings: Settings) -> list[str]:
         "iso_loopback": ["Single 512-byte ISO OUT / readiness / IN echo"],
         "length_randomization": ["Select loopback mode", "Boundary and seeded random lengths",
                                  "Byte accounting"],
+        "interrupt_registers": ["Select loopback mode", "Interrupt set/read/clear",
+                                "Interrupt-on-NAK recovery"],
     }[name]
 
 
 class Suite:
+    def interrupt_registers(self) -> dict:
+        from usb_stress_endpoints import EndpointProfile, profiles
+        if not self.caps.features & 0x40:
+            raise StressError("Firmware lacks interrupt-register self-test support")
+        self.select_mode(1)
+        try:
+            with self.subtest("Interrupt set/read/clear"):
+                self.transport.set_alternate(0)
+                raw = self.transport.control_read(0x69, 32)
+                if len(raw) != 32:
+                    raise StressError("Malformed interrupt self-test result")
+                version, mask, pending, set_seen, clear_seen, before, after, baseline = struct.unpack(
+                    "<8I", raw)
+                status = self.transport.control_read(0x63, 8)
+                if (len(status) != 8 or status[0] != 5
+                        or not all(1 <= limit <= 14 for limit in status[1:3])):
+                    raise StressError("Missing v5 endpoint limits for interrupt self-test")
+                expected = ((1 << (status[1] + status[2])) - 1) << 2
+                if (version != 1 or not mask or mask != expected or pending
+                        or set_seen != mask or clear_seen != mask or before != after):
+                    raise StressError(f"Interrupt set/read/clear failed: {raw.hex()}")
+            with self.subtest("Interrupt-on-NAK recovery"):
+                selected = profiles(status[1], status[2], self.seed, fixed_directions=True,
+                                    same_endpoints=True)
+                profile = next(p for p in selected if p.out_endpoint == p.in_endpoint == 1
+                               and p.out_type == p.in_type == 3)
+                self.transport.select_endpoint_profile(profile)
+                for cycle in range(2):
+                    data = pattern(self.seed + cycle, 7)
+                    if self.transport.endpoint_write(1, data) != len(data):
+                        raise StressError("Short interrupt self-test OUT")
+                    check_data(self.transport.endpoint_read(0x81, self.caps.packet_size),
+                               data, "interrupt self-test echo")
+                    if cycle == 0:
+                        for endpoint in (1, 0x81):
+                            self.transport.halt(endpoint)
+                            self.transport.clear_halt(endpoint)
+                final = self.transport.control_read(0x69, 32)
+                if len(final) != 32 or final[:28] != raw[:28]:
+                    raise StressError("Interrupt self-test snapshot changed during traffic")
+                events = (int.from_bytes(final[28:32], "little") - baseline) & 0xffffffff
+                if events != 4:
+                    raise StressError(f"Expected four interrupt-on-NAK resets, observed {events}")
+            return dict(tested_mask=hex(mask), set_seen=hex(set_seen), clear_seen=hex(clear_seen),
+                        nak_reset_events=events,
+                        coverage="Data endpoint bits only; EP0/frame/device synthetic events excluded")
+        finally:
+            self.transport.select_endpoint_profile(EndpointProfile(1, 1, 2, 2))
+
     def length_randomization(self) -> dict:
         self.select_mode(1)
         packet = self.caps.packet_size

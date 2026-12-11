@@ -11,7 +11,7 @@ from pathlib import Path
 
 CST1_TESTS = ("control", "bulk", "loopback", "halt", "alternate", "duplex", "soak",
               "chapter9", "queued_bulk", "queued_control", "cancel", "port_cycle", "descriptors",
-              "endpoint_sweep", "iso_loopback", "length_randomization")
+              "endpoint_sweep", "iso_loopback", "length_randomization", "interrupt_registers")
 GENERIC_TESTS = ("descriptors", "bulk", "loopback", "halt", "alternate", "duplex",
                  "soak", "queued_bulk")
 SOURCE_TESTS = {"bulk", "halt", "alternate", "duplex", "queued_bulk"}

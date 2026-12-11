@@ -184,6 +184,16 @@ All generic test names plus:
 | `port_cycle` | Native Windows `UsbK_ResetDevice`, cleared firmware marker, and new control/loopback traffic |
 | `iso_loopback` | HTG-only isolated ISO EP1 OUT/IN: one 512-byte packet, EP0 echo-readiness handshake, per-packet status and exact payload validation |
 | `length_randomization` | Bulk loopback with ZLP, packet-boundary and seeded random workload lengths through four packets; exact payload and byte/packet accounting |
+| `interrupt_registers` | Quiesced data-endpoint INTSETSTAT/INTSTAT set/read/clear checks, followed by four observed interrupt-on-NAK reset events and exact interrupt echoes |
+
+`interrupt_registers` requires firmware capability bit 6 and explicit GUI/CLI
+selection (excluded from Select compatible tests). Alternate 0 masks endpoint
+interrupt delivery while testing each supported data-endpoint status bit.
+Pending events cause failure without overwriting them. EP0, frame and device
+status bits are deliberately excluded during the live control transaction.
+The previous interrupt-enable mask is restored. Interrupt endpoint selection
+and halt/clear then exercise both non-control NAK directions; bulk is restored
+even on a host-side test failure. Control-endpoint NAK enables are not covered.
 
 `length_randomization` is available as a CST1 GUI checkbox or CLI test. It uses
 the selected seed and iteration count, with 16 random workloads per iteration
