@@ -185,6 +185,13 @@ All generic test names plus:
 | `iso_loopback` | HTG-only isolated ISO EP1 OUT/IN: one 512-byte packet, EP0 echo-readiness handshake, per-packet status and exact payload validation |
 | `length_randomization` | Bulk loopback with ZLP, packet-boundary and seeded random workload lengths through four packets; exact payload and byte/packet accounting |
 | `interrupt_registers` | Quiesced data-endpoint INTSETSTAT/INTSTAT set/read/clear checks, followed by four observed interrupt-on-NAK reset events and exact interrupt echoes |
+| `frame_numbers` | Live device frame-number observations: require bits 10:5 both zero and one, progression and at least one wrap |
+
+`frame_numbers` requires firmware capability bit 7 and explicit GUI/CLI
+selection. It samples the device INFO frame field for the configured Soak
+seconds (minimum 2.2 seconds). A frozen counter, missing upper bits, malformed
+response or missing wrap is a failure. It does not inject arbitrary SOFs or
+qualify SOF timing compliance.
 
 `interrupt_registers` requires firmware capability bit 6 and explicit GUI/CLI
 selection (excluded from Select compatible tests). Alternate 0 masks endpoint

@@ -32,6 +32,12 @@ class GuiTests(unittest.TestCase):
         self.app.select_tests()
         self.assertFalse(self.app.test_variables["interrupt_registers"].get())
 
+    def test_frame_numbers_is_explicitly_selectable(self):
+        self.app.apply(Settings.cst1(vendor_id=0x424, product_id=7, tests=["frame_numbers"]))
+        self.assertEqual(self.app.collect().tests, ["frame_numbers"])
+        self.app.select_tests()
+        self.assertFalse(self.app.test_variables["frame_numbers"].get())
+
     def test_iso_loopback_is_explicitly_selectable_but_not_selected_by_select_all(self):
         self.app.apply(Settings.cst1(vendor_id=0x424, product_id=7, tests=["iso_loopback"]))
         self.assertEqual(self.app.collect().tests, ["iso_loopback"])

@@ -28,7 +28,8 @@ OUT = 0x01
 IN = 0x81
 TESTS = ("control", "bulk", "loopback", "halt", "alternate", "duplex", "soak")
 ADVANCED_TESTS = ("chapter9", "queued_bulk", "queued_control", "cancel", "port_cycle", "descriptors",
-                  "endpoint_sweep", "iso_loopback", "length_randomization", "interrupt_registers")
+                  "endpoint_sweep", "iso_loopback", "length_randomization", "interrupt_registers",
+                  "frame_numbers")
 SUPPORTED_TESTS = TESTS + ADVANCED_TESTS
 T = TypeVar("T")
 
@@ -373,10 +374,45 @@ def subtest_names(name: str, settings: Settings) -> list[str]:
                                  "Byte accounting"],
         "interrupt_registers": ["Select loopback mode", "Interrupt set/read/clear",
                                 "Interrupt-on-NAK recovery"],
+        "frame_numbers": ["Observed SOF frame bits and wraparound"],
     }[name]
 
 
 class Suite:
+    def frame_numbers(self) -> dict:
+        if not self.caps.features & 0x80:
+            raise StressError("Firmware lacks live frame-number diagnostics")
+        ones, common, samples, wraps, changes = 0, 0x7ff, 0, 0, 0
+        previous = None
+        duration = max(2.2, self.duration)
+        with self.subtest("Observed SOF frame bits and wraparound"):
+            started = time.monotonic()
+            while time.monotonic() - started < duration:
+                raw = self.transport.control_read(0x6a, 8)
+                if len(raw) != 8:
+                    raise StressError("Malformed live frame-number result")
+                version, frame = struct.unpack("<II", raw)
+                if version != 1 or frame > 0x7ff:
+                    raise StressError(f"Invalid frame-number result: {raw.hex()}")
+                ones |= frame
+                common &= frame
+                if previous is not None:
+                    changes += int(frame != previous)
+                    wraps += int(frame < previous)
+                previous = frame
+                samples += 1
+                time.sleep(0.002)
+            zeros = (~common) & 0x7ff
+            required = 0x7e0
+            if (ones & required != required or zeros & required != required
+                    or wraps == 0 or changes < 2):
+                raise StressError(f"Insufficient observed SOF coverage: samples={samples}, "
+                                  f"ones={ones:#x}, zeros={zeros:#x}, wraps={wraps}")
+        return dict(samples=samples, changes=changes, wraps=wraps,
+                    bits_seen_one=hex(ones), bits_seen_zero=hex(zeros),
+                    required_mask=hex(required), elapsed_seconds=time.monotonic() - started,
+                    coverage="Observed frame bits [10:5]; no arbitrary SOF injection or rate compliance")
+
     def interrupt_registers(self) -> dict:
         from usb_stress_endpoints import EndpointProfile, profiles
         if not self.caps.features & 0x40:
