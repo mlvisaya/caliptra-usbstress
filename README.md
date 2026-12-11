@@ -187,6 +187,10 @@ All generic test names plus:
 | `interrupt_registers` | Quiesced data-endpoint INTSETSTAT/INTSTAT set/read/clear checks, followed by four observed interrupt-on-NAK reset events and exact interrupt echoes |
 | `frame_numbers` | Live device frame-number observations: require bits 10:5 both zero and one, progression and at least one wrap |
 
+The CST1 `chapter9` test reads the full configuration using `wTotalLength`,
+checks every advertised bulk/interrupt/ISO alternate, and validates every
+other-speed endpoint. Legacy two-alternate firmware remains supported.
+
 `frame_numbers` requires firmware capability bit 7 and explicit GUI/CLI
 selection. It samples the device INFO frame field for the configured Soak
 seconds (minimum 2.2 seconds). A frozen counter, missing upper bits, malformed

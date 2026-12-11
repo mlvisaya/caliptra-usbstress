@@ -781,13 +781,44 @@ class Suite:
                                "truncated device descriptor")
             with self.subtest("Configuration / alternate descriptors"):
                 header = read(0x80, 6, 0x200, 0, 9)
-                tree = read(0x80, 6, 0x200, 0, 255)
-                if (len(header) != 9 or header[:2] != b"\x09\x02"
-                        or len(tree) != 41 or int.from_bytes(header[2:4], "little") != len(tree)
+                if len(header) != 9 or header[:2] != b"\x09\x02":
+                    raise StressError("Invalid configuration header")
+                length = int.from_bytes(header[2:4], "little")
+                if not 41 <= length <= 2048:
+                    raise StressError(f"Invalid configuration total length: {length}")
+                tree = read(0x80, 6, 0x200, 0, length)
+                if (len(tree) != length
                         or tree[:9] != header or tree[4:6] != b"\x01\x01"
                         or tree[9:18] != bytes([9, 4, 0, 0, 0, 255, 0, 0, 1])
                         or tree[18:27] != bytes([9, 4, 0, 1, 2, 255, 0, 0, 1])):
                     raise StressError("Invalid configuration/alternate descriptor tree")
+                from usb_stress_endpoints import EndpointProfile, profiles
+                expected_profiles = [EndpointProfile(1, 1, 2, 2, 1)]
+                if self.caps.features & 0x10:
+                    status = self.transport.control_read(0x63, 8)
+                    if (len(status) != 8 or status[0] not in (2, 3, 4, 5)
+                            or not all(1 <= limit <= 14 for limit in status[1:3])):
+                        raise StressError("Invalid Chapter 9 endpoint-sweep limits")
+                    expected_profiles += sorted(profiles(
+                        status[1], status[2], 0, fixed_directions=status[0] in (3, 4, 5),
+                        same_ep2=status[0] == 4, same_endpoints=status[0] == 5),
+                        key=lambda profile: profile.alternate)
+                if self.caps.features & 0x20:
+                    expected_profiles.append(EndpointProfile(1, 1, 1, 1, len(expected_profiles) + 1))
+                if len(tree) != 18 + 23 * len(expected_profiles):
+                    raise StressError("Configuration length does not match advertised profiles")
+                for block, profile in zip(range(18, len(tree), 23), expected_profiles):
+                    check_data(tree[block:block + 9],
+                               bytes([9, 4, 0, profile.alternate, 2, 255, 0, 0, 1]),
+                               f"alternate {profile.alternate} descriptor")
+                    for offset, endpoint, kind in (
+                            (block + 9, profile.out_endpoint, profile.out_type),
+                            (block + 16, profile.in_endpoint | 0x80, profile.in_type)):
+                        expected = (bytes([7, 5, endpoint, kind])
+                                    + struct.pack("<H", self.caps.packet_size)
+                                    + bytes([0 if kind == 2 else 4]))
+                        check_data(tree[offset:offset + 7], expected,
+                                   f"alternate {profile.alternate} endpoint descriptor")
             with self.subtest("Bulk endpoint descriptors"):
                 for offset, endpoint in ((27, OUT), (34, IN)):
                     expected = bytes([7, 5, endpoint, 2]) + struct.pack("<H", self.caps.packet_size) + b"\0"
@@ -812,11 +843,14 @@ class Suite:
                     qualifier = read(0x80, 6, 0x600, 0, 10)
                     check_data(qualifier, b"\x0a\x06\x00\x02\x00\x00\x00\x40\x01\x00", "device qualifier")
                 with self.subtest("Other-speed configuration"):
-                    other = read(0x80, 6, 0x700, 0, 255)
+                    other_header = read(0x80, 6, 0x700, 0, 9)
                     expected_other = bytearray(tree)
                     expected_other[1] = 7
-                    for offset in (31, 38):
-                        expected_other[offset:offset + 2] = struct.pack("<H", 64)
+                    check_data(other_header, bytes(expected_other[:9]), "other-speed header")
+                    other = read(0x80, 6, 0x700, 0, len(tree))
+                    for block in range(18, len(tree), 23):
+                        for offset in (block + 13, block + 20):
+                            expected_other[offset:offset + 2] = struct.pack("<H", 64)
                     check_data(other, bytes(expected_other), "other-speed configuration")
             else:
                 for name in ("Device qualifier", "Other-speed configuration"):

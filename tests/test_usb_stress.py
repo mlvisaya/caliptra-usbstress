@@ -287,6 +287,61 @@ class StressTests(unittest.TestCase):
             with self.assertRaisesRegex(usb_stress.StressError, "did not STALL"):
                 self.suite(device).chapter9()
 
+    def test_chapter9_reads_full_sweep_tree_and_checks_every_other_speed_endpoint(self):
+        from usb_stress_endpoints import EndpointProfile, profiles
+
+        class SweepDevice(Device):
+            def __init__(self, iso, failure=""):
+                super().__init__()
+                self.iso, self.failure = iso, failure
+                self.requested = []
+
+            def control_read(self, request, length):
+                if request == 0x5d:
+                    raw = bytearray(super().control_read(request, length))
+                    raw[12] = 0x3f if self.iso else 0x1f
+                    return bytes(raw)
+                if request == 0x63:
+                    return bytes([5, 14, 14, 1, 1, 2, 2, self.alternate])
+                return super().control_read(request, length)
+
+            def standard_read(self, request_type, request, value, index, length):
+                if request == 6 and value in (0x200, 0x700):
+                    selected = [EndpointProfile(1, 1, 2, 2, 1)] + sorted(
+                        profiles(14, 14, 0, fixed_directions=True, same_endpoints=True),
+                        key=lambda profile: profile.alternate)
+                    if self.iso:
+                        selected.append(EndpointProfile(1, 1, 1, 1, 86))
+                    total = 18 + len(selected) * 23
+                    tree = bytearray([9, value >> 8, total & 255, total >> 8, 1, 1, 0, 0xc0, 50,
+                                      9, 4, 0, 0, 0, 255, 0, 0, 1])
+                    for p in selected:
+                        tree.extend([9, 4, 0, p.alternate, 2, 255, 0, 0, 1])
+                        for endpoint, kind in ((p.out_endpoint, p.out_type),
+                                               (p.in_endpoint | 0x80, p.in_type)):
+                            tree.extend(bytes([7, 5, endpoint, kind])
+                                        + struct.pack("<H", 64 if value == 0x700 else 512)
+                                        + bytes([0 if kind == 2 else 4]))
+                    if self.failure == "last_endpoint":
+                        tree[-7 + 2] ^= 1
+                    if self.failure == "other_speed" and value == 0x700:
+                        tree[-3:-1] = struct.pack("<H", 512)
+                    self.requested.append((value, length))
+                    if self.failure == "truncated" and length > 9:
+                        return bytes(tree[:255])
+                    return bytes(tree[:length])
+                return super().standard_read(request_type, request, value, index, length)
+
+        for iso in (False, True):
+            device = SweepDevice(iso)
+            self.suite(device).chapter9()
+            total = 1996 if iso else 1973
+            self.assertIn((0x200, total), device.requested)
+            self.assertIn((0x700, total), device.requested)
+        for failure in ("last_endpoint", "other_speed", "truncated"):
+            with self.subTest(failure=failure), self.assertRaises(usb_stress.StressError):
+                self.suite(SweepDevice(True, failure)).chapter9()
+
     def test_cli_report_failure_marks_remaining_cases_not_run(self):
         device = Device()
         device.corrupt = True
