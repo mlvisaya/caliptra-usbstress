@@ -28,7 +28,7 @@ OUT = 0x01
 IN = 0x81
 TESTS = ("control", "bulk", "loopback", "halt", "alternate", "duplex", "soak")
 ADVANCED_TESTS = ("chapter9", "queued_bulk", "queued_control", "cancel", "port_cycle", "descriptors",
-                  "endpoint_sweep")
+                  "endpoint_sweep", "iso_loopback")
 SUPPORTED_TESTS = TESTS + ADVANCED_TESTS
 T = TypeVar("T")
 
@@ -60,7 +60,7 @@ class Capabilities:
         )
         if magic != b"CST1" or version != 1:
             raise StressError("Device is not the CST1 stress ROM; no bulk tests will be sent")
-        if (mode not in (0, 1) or alternate > 85
+        if (mode not in (0, 1) or alternate > (86 if features & 0x20 else 85)
                 or (alternate not in (0, 1) and not features & 0x10)):
             raise StressError("Invalid stress mode/alternate setting")
         if speed not in (1, 2) or packet != (64 if speed == 1 else 512):
@@ -84,6 +84,7 @@ class Transport(Protocol):
     def queued(self, requests: list[Request], cancel: bool = False,
                prime: bytes | None = None) -> list[Completion]: ...
     def port_cycle(self) -> None: ...
+    def iso_loopback(self, payload: bytes) -> dict: ...
 
 
 class PyUsbTransport:
@@ -166,7 +167,7 @@ class PyUsbTransport:
                 last_error = str(error)
                 usb.util.dispose_resources(device)
                 time.sleep(0.1)
-            except (ValueError, KeyError) as error:
+            except (ValueError, KeyError, IndexError) as error:
                 usb.util.dispose_resources(device)
                 raise StressError(f"Invalid selected interface/alternate: {error}") from error
         raise StressError(f"USB discovery/claim timed out: {last_error}")
@@ -213,7 +214,7 @@ class PyUsbTransport:
         try:
             cached = self.device.get_active_configuration()[
                 (self.settings.interface, profile.alternate)]
-        except (KeyError, ValueError) as error:
+        except (KeyError, ValueError, IndexError) as error:
             raise StressError(f"Alternate {profile.alternate} was not advertised") from error
         endpoints = {ep.bEndpointAddress: ep for ep in cached}
         packet = None
@@ -304,6 +305,31 @@ class PyUsbTransport:
         self.settings.bus = self.device.bus
         self.settings.address = self.device.address
 
+    def iso_loopback(self, payload: bytes) -> dict:
+        from usb_stress_advanced import AdvancedError, AsyncDevice
+        import usb1
+
+        raw = self.control_read(0x68, 16)
+        if len(raw) != 16 or raw[0] != 1 or int.from_bytes(raw[2:4], "little") != 512:
+            raise StressError("Firmware lacks the 512-byte ISO loopback protocol")
+        alternate = raw[1]
+        try:
+            interface = self.device.get_active_configuration()[(self.settings.interface, alternate)]
+        except (KeyError, ValueError, IndexError) as error:
+            raise StressError(f"ISO alternate {alternate} was not advertised") from error
+        endpoints = {ep.bEndpointAddress: ep for ep in interface}
+        if (set(endpoints) != {0x01, 0x81}
+                or any(ep.bmAttributes & 3 != 1 or ep.wMaxPacketSize != 512 or ep.bInterval != 4
+                       for ep in endpoints.values())):
+            raise StressError("ISO descriptors must be EP1 OUT/IN, 512 bytes, bInterval=4")
+        vendor, product = self.device.idVendor, self.device.idProduct
+        self.close()
+        try:
+            with AsyncDevice(vendor, product, self.timeout_ms, self.settings) as asynchronous:
+                return asynchronous.iso_loopback(payload, alternate)
+        except (AdvancedError, usb1.USBError, OSError) as error:
+            raise StressError(f"ISO loopback failed: {error}") from error
+
 
 def pattern(seed: int, length: int) -> bytes:
     return random.Random(seed).randbytes(length)
@@ -342,10 +368,20 @@ def subtest_names(name: str, settings: Settings) -> list[str]:
                        "Post-cycle control", "Post-cycle loopback / accounting"],
         "descriptors": ["Device descriptor / identity", "Configuration descriptor chains"],
         "endpoint_sweep": [],
+        "iso_loopback": ["Single 512-byte ISO OUT / readiness / IN echo"],
     }[name]
 
 
 class Suite:
+    def iso_loopback(self) -> dict:
+        if not self.caps.features & 0x20:
+            raise StressError("Firmware does not advertise isolated ISO loopback support")
+        if self.caps.speed != 2 or self.caps.packet_size != 512:
+            raise StressError("The isolated ISO test requires a high-speed 512-byte device")
+        with self.subtest("Single 512-byte ISO OUT / readiness / IN echo"):
+            result = self.transport.iso_loopback(pattern(self.seed, 512))
+        return dict(seed=self.seed, **result)
+
     def endpoint_sweep(self) -> dict:
         from usb_stress_endpoints import sweep
         return sweep(self.transport, self.iterations, self.seed, self.subtest,
@@ -860,7 +896,7 @@ def run(settings: Settings, report_path: Path | None = None, progress_events: bo
                                  "isolated device bus reset (port cycle is separate)",
                                  "selective unlink within a running queue",
                                  "raw Chapter 9 requests intercepted/rewritten by the OS driver",
-                                 "isochronous and suspend/remote wakeup",
+                                 "continuous/high-bandwidth isochronous and suspend/remote wakeup",
                                  "interrupt traffic outside endpoint_sweep"],
     }
     transport = None

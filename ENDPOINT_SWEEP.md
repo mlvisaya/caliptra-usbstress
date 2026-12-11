@@ -1,5 +1,16 @@
 # Experimental CST1 static endpoint sweep
 
+## Separate ISO loopback
+
+New stress firmware appends an isolated EP1 ISO OUT/IN alternate, selected by
+the separate GUI/CLI `iso_loopback` item. At the 14-endpoint limit it is
+alternate 86: the new table has 87 alternates and 1,996 bytes, while the
+bulk/interrupt sweep still executes exactly the original 84 profiles.
+Older version 5 images with 86 alternates remain supported by this host.
+Capability bit 5 and vendor status `0x68` distinguish the new ISO support;
+see [host instructions](./README.md) for the one-packet 512-byte flow and the
+current Windows-versus-Linux validation limits.
+
 ## Runtime reset-handshake validation (2026-12-10)
 
 With the SDK's interrupt DATA0-reset handshake and the version 5

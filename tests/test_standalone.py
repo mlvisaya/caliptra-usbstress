@@ -178,7 +178,7 @@ class StandaloneTests(unittest.TestCase):
     def test_subtest_report_covers_all_executed_groups_and_full_speed_exclusions(self):
         # Reset/profile discovery has its own transport tests.
         names = [name for name in usb_stress.SUPPORTED_TESTS
-                 if name not in ("descriptors", "endpoint_sweep")]
+                 if name not in ("descriptors", "endpoint_sweep", "iso_loopback")]
         settings = Settings.cst1(vendor_id=0x424, product_id=7, tests=names,
                                 iterations=2, sizes=[1, 64, 65], duration=0.01)
         with tempfile.TemporaryDirectory() as directory, patch.object(

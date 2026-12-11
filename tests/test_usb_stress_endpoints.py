@@ -86,7 +86,8 @@ class EndpointSweepTests(unittest.TestCase):
         def raw(alternate, features):
             return struct.pack("<4sBBBBHHI", b"CST1", 1, 1, alternate, 2, 512, 1024, features)
         self.assertEqual(Capabilities.decode(raw(85, 0x1f)).alternate, 85)
-        for alternate, features in ((86, 0x1f), (85, 0x0f)):
+        self.assertEqual(Capabilities.decode(raw(86, 0x3f)).alternate, 86)
+        for alternate, features in ((86, 0x1f), (85, 0x0f), (87, 0x3f)):
             with self.assertRaises(StressError):
                 Capabilities.decode(raw(alternate, features))
 

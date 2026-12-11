@@ -63,8 +63,8 @@ usbstress-gui
 3. For generic data tests, declare the device's behavior and explicitly
    authorize data writes/state changes.
 4. Choose individual tests and workload settings. Unavailable tests are disabled.
-   **Select compatible tests** deliberately excludes port cycling; select that
-   checkbox explicitly if needed.
+   **Select compatible tests** deliberately excludes `port_cycle`,
+   `endpoint_sweep` and `iso_loopback`; select those checkboxes explicitly.
 5. Optionally save/load the configuration as JSON.
 6. Run. The second tab updates each test to RUNNING, then PASS/FAIL immediately
    as events arrive, with an elapsed-time indicator during execution. Logs
@@ -182,6 +182,29 @@ All generic test names plus:
 | `queued_control` | Multiple outstanding EP0 read-back requests |
 | `cancel` | NAK-blocked single/queued IN and OUT cancellation, counters, and recovery after pipe reinitialization |
 | `port_cycle` | Native Windows `UsbK_ResetDevice`, cleared firmware marker, and new control/loopback traffic |
+| `iso_loopback` | HTG-only isolated ISO EP1 OUT/IN: one 512-byte packet, EP0 echo-readiness handshake, per-packet status and exact payload validation |
+
+`iso_loopback` is an explicit GUI/CLI selection and is not included by
+**Select compatible tests**. It always sends one packet per direction,
+independent of the other workload size/iteration settings. It requires new
+firmware advertising ISO capability bit 5, High Speed, and the additional
+EP1 ISO alternate; older firmware fails explicitly before any ISO submission.
+It uses the native asynchronous ISO API, not bulk/interrupt calls. No failed
+ISO packet is retried and no IN request is submitted unless MCU echo readiness
+is confirmed through EP0. Continuous streaming and high-bandwidth ISO are not
+covered. An ISO-capable OS/libusb driver is required; unsupported backends
+are reported as failures rather than silently using another transfer type.
+On the current HTG setup, ISO loopback passed through Linux/libusb over WSL
+USB/IP. Native Windows with the installed libusbK 3.1 driver reported
+"Incorrect function" for ISO OUT; that path is not yet validated. No driver
+is changed automatically. To use the Linux GUI, attach the target to WSL and
+run `python3 usb_stress_gui.py` with Tkinter/WSLg available. The Windows GUI
+entry is selectable, but will report the native backend failure until resolved.
+
+```shell
+python usb_stress.py --profile cst1 --vendor-id 0x0424 --product-id 0x0007 \
+  --tests iso_loopback --seed 19 --timeout-ms 5000 --report iso-loopback.json
+```
 
 Without `--tests`, CST1 runs the original seven groups:
 `control,bulk,loopback,halt,alternate,duplex,soak`.

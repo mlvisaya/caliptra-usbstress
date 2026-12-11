@@ -153,7 +153,8 @@ class Application:
         for index, name in enumerate(CST1_TESTS):
             variable = tk.BooleanVar()
             self.test_variables[name] = variable
-            editor = ttk.Checkbutton(tests, text=name, variable=variable)
+            label = "iso_loopback (HTG, 512 B)" if name == "iso_loopback" else name
+            editor = ttk.Checkbutton(tests, text=label, variable=variable)
             editor.grid(row=index // 4, column=index % 4, sticky="w", padx=15, pady=3)
             self.test_buttons[name] = editor
         ttk.Label(setup, text="port_cycle is Windows/libusbK only and deliberately disconnects/re-enumerates the device.\n"
@@ -270,7 +271,8 @@ class Application:
 
     def select_tests(self) -> None:
         for name, variable in self.test_variables.items():
-            variable.set(name in self.compatible() and name not in ("port_cycle", "endpoint_sweep"))
+            variable.set(name in self.compatible() and name not in ("port_cycle", "endpoint_sweep",
+                                                                    "iso_loopback"))
 
     def collect(self) -> Settings:
         settings = Settings()

@@ -66,7 +66,8 @@ class AsyncDevice:
                 if len(raw) != 16 or raw[:5] != b"CST1\x01":
                     raise AdvancedError("Async device did not return the CST1 handshake")
                 _, _, _, alternate, speed, packet, maximum, features = struct.unpack("<4sBBBBHHI", raw)
-                if (alternate != 1 or speed not in (1, 2)
+                # Releasing the preceding PyUSB claim can restore inactive alternate 0.
+                if (alternate not in (0, 1) or speed not in (1, 2)
                         or packet != (64 if speed == 1 else 512)
                         or maximum != 1024 or features & 15 != 15):
                     raise AdvancedError("Async device capabilities do not match the selected stress session")
@@ -95,6 +96,89 @@ class AsyncDevice:
             self.context.handleEventsTimeout(0.05)
         except usb1.USBErrorInterrupted:
             pass
+
+    def _iso_transfer(self, endpoint: int, payload: bytes | int) -> dict:
+        if self.handle is None:
+            raise AdvancedError("Async handle is not open")
+        transfer = self.handle.getTransfer(iso_packets=1)
+        completed = False
+
+        def finish(_transfer) -> None:
+            nonlocal completed
+            completed = True
+
+        try:
+            transfer.setIsochronous(endpoint, payload, callback=finish,
+                                    timeout=self.timeout_ms, iso_transfer_length_list=[512])
+            transfer.submit()
+            deadline = time.monotonic() + self.timeout_ms / 1000 + 2
+            while not completed:
+                if time.monotonic() >= deadline:
+                    raise AdvancedError(f"ISO endpoint {endpoint:#x} completion deadline exceeded")
+                self._events()
+            status = transfer.getStatus()
+            packets = list(transfer.iterISO())
+            if len(packets) != 1:
+                raise AdvancedError(f"ISO endpoint {endpoint:#x}: transfer status={status}, "
+                                    f"packet count={len(packets)}")
+            packet_status, buffer = packets[0]
+            data = bytes(buffer)
+            if (status != usb1.TRANSFER_COMPLETED
+                    or packet_status != usb1.TRANSFER_COMPLETED or len(data) != 512):
+                raise AdvancedError(f"ISO endpoint {endpoint:#x}: transfer status={status}, "
+                                    f"packet status={packet_status}, "
+                                    f"actual length={len(data)}, expected 512")
+            return dict(status=status, packet_status=packet_status, actual_length=len(data), data=data)
+        finally:
+            if transfer.isSubmitted():
+                try:
+                    transfer.cancel()
+                except usb1.USBErrorNotFound:
+                    pass
+                deadline = time.monotonic() + self.timeout_ms / 1000 + 2
+                while transfer.isSubmitted():
+                    if time.monotonic() >= deadline:
+                        raise AdvancedError("ISO cleanup deadline exceeded; transfer still pending")
+                    self._events()
+            transfer.close()
+
+    def iso_loopback(self, payload: bytes, alternate: int) -> dict:
+        if self.handle is None or len(payload) != 512:
+            raise AdvancedError("ISO loopback needs an open handle and exactly 512 bytes")
+        handle = self.handle
+        try:
+            handle.setInterfaceAltSetting(self.settings.interface, alternate)
+            initial = bytes(handle.controlRead(0xc0, 0x68, 0, 0, 16, timeout=self.timeout_ms))
+            if (len(initial) != 16 or initial[:4] != bytes([1, alternate, 0, 2])
+                    or initial[7] != 1 or initial[4:7] != bytes(3)
+                    or initial[8:] != bytes(8)):
+                raise AdvancedError(f"ISO session did not initialize cleanly: {initial.hex()}")
+            outgoing = self._iso_transfer(0x01, payload)
+            deadline = time.monotonic() + self.timeout_ms / 1000
+            while True:
+                status = bytes(handle.controlRead(0xc0, 0x68, 0, 0, 16, timeout=self.timeout_ms))
+                if (len(status) != 16 or status[:4] != initial[:4]
+                        or status[6] not in (0, 1) or status[7] != 1):
+                    raise AdvancedError(f"Malformed ISO readiness status: {status.hex()}")
+                received = int.from_bytes(status[4:6], "little")
+                out_packets = int.from_bytes(status[8:12], "little")
+                if out_packets > 1 or (out_packets == 1 and received != 512):
+                    raise AdvancedError(f"ISO firmware received {out_packets} packets, {received} bytes")
+                if status[6] == 1 and out_packets == 1 and received == 512:
+                    break
+                if time.monotonic() >= deadline:
+                    raise AdvancedError("MCU did not report the ISO echo ready; no IN was submitted")
+                time.sleep(0.001)
+            incoming = self._iso_transfer(0x81, 512)
+            if incoming["data"] != payload:
+                raise AdvancedError("ISO 512-byte echo payload mismatch")
+            for result in (outgoing, incoming):
+                result.pop("data")
+            return dict(alternate=alternate, packet_size=512, out=outgoing, incoming=incoming,
+                        firmware_received_bytes=received, firmware_out_packets=out_packets,
+                        coverage="One scheduled packet per direction; no streaming/HBW or retries")
+        finally:
+            handle.setInterfaceAltSetting(self.settings.interface, 1)
 
     def run(self, requests: list[Request], cancel: bool = False,
             prime: bytes | None = None) -> list[Completion]:
