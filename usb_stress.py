@@ -18,7 +18,7 @@ import threading
 import time
 import signal
 from typing import Callable, Protocol, TypeVar, TYPE_CHECKING
-from usb_stress_config import Settings, CST1_TESTS, GENERIC_TESTS
+from usb_stress_config import Settings, CST1_TESTS, GENERIC_TESTS, DUAL_TESTS
 
 if TYPE_CHECKING:
     from usb.core import Device
@@ -344,6 +344,8 @@ def check_data(actual: bytes, expected: bytes, context: str) -> None:
 
 
 def subtest_names(name: str, settings: Settings) -> list[str]:
+    if name in DUAL_TESTS:
+        return []
     size_cases = [f"{size} byte workload" for size in dict.fromkeys(settings.sizes)]
     return {
         "control": [f"{size} byte control read-back / short response" for size in (0, 1, 63, 64, 65, 255, 512, 1024)],
@@ -1041,6 +1043,9 @@ def run(settings: Settings, report_path: Path | None = None, progress_events: bo
     report_path = report_path or Path.cwd() / "results" / f"{now:%Y%m%d-%H%M%S-%f}.json"
     if report_path.exists():
         raise ValueError(f"Report already exists: {report_path}")
+    if set(tests) & set(DUAL_TESTS):
+        from usb_stress_dual import run as run_dual
+        return run_dual(settings, report_path, progress_events)
     report: dict = {
         "schema_version": 1, "started_utc": now.isoformat(),
         "parameters": asdict(settings),
@@ -1153,7 +1158,7 @@ def main() -> int:
     parser.add_argument("--sweep-traffic", choices=("all", "bulk", "interrupt", "mixed"),
                         help="Endpoint sweep: bulk/bulk, interrupt/interrupt, mixed directions, or all")
     parser.add_argument("--sizes")
-    parser.add_argument("--tests", help="Comma-separated tests: " + ",".join(SUPPORTED_TESTS))
+    parser.add_argument("--tests", help="Comma-separated tests: " + ",".join(SUPPORTED_TESTS + DUAL_TESTS))
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     try:

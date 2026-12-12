@@ -225,8 +225,8 @@ On the current HTG setup, ISO loopback passed through Linux/libusb over WSL
 USB/IP. Native Windows with the installed libusbK 3.1 driver reported
 "Incorrect function" for ISO OUT; that path is not yet validated. No driver
 is changed automatically. To use the Linux GUI, attach the target to WSL and
-run `python3 usb_stress_gui.py` with Tkinter/WSLg available. The Windows GUI
-entry is selectable, but will report the native backend failure until resolved.
+run `python3 usb_stress_gui.py` with Tkinter/WSLg available. The Windows GUI entry is selectable. Subsequent FPGA tests passed with WinUSB
+on both devices; the libusbK ISO path remains unvalidated.
 
 ```shell
 python usb_stress.py --profile cst1 --vendor-id 0x0424 --product-id 0x0007 \
@@ -269,8 +269,9 @@ alternate, speed (1 FS / 2 HS), packet size, control maximum, and feature bitmap
   queue is not. Cancellation recovery includes alternate/mode pipe reset.
 - Port cycling is not an isolated bus-reset test, MCU reboot, or verified VBUS
   power cycle. Standard PyUSB `reset()` is not used as a substitute.
-- Linux kernel scatter-gather/DMA mapping, ISO/interrupt traffic, suspend and
-  remote wakeup are not implemented.
+- Linux kernel scatter-gather/DMA mapping, continuous ISO streaming,
+  high-bandwidth ISO, controlled suspend and remote wakeup are not implemented.
+  CST1 supports advertised interrupt endpoints and isolated 512-byte ISO.
 - Windows may intercept/rewrite standard requests. `chapter9` is not USB3CV
   compliance coverage.
 - Async batches include handle/alternate setup; throughput is not line-rate
@@ -291,3 +292,170 @@ standalone/generic application has **not** been hardware-qualified.
 Licensed under Apache-2.0. The initial CST1 host engine was extracted from
 [caliptra-mcu-sw](https://github.com/chipsalliance/caliptra-mcu-sw); the existing
 MCU repository scripts remain independent and unchanged.
+
+## Coordinated dual-device CST1 tests (HTG-940)
+
+The existing CLI and GUI expose 13 opt-in dual-device tests through the
+shared settings, runner and JSON report format. The implementation is in
+`usb_stress_dual.py`; no separate launcher is needed. This update changes only
+host-side Python code, not RTL, FPGA bitstreams, ROM or MCU firmware. Compatible
+firmware must already be installed.
+
+Both `0424:0007` (MCU0) and `0424:0008` (MCU1) must be in CST1 stress mode;
+use libusbK on Windows for non-ISO tests and WinUSB for the isolated ISO test.
+Select CST1 and either PID in the GUI, clear single-device selections, then select
+only dual tests. The existing runner launches the same CLI and renders its JSON
+progress and report. Dual and single-device tests are deliberately separate runs.
+The duration field controls dual soak; frame sampling is fixed at 5 seconds and
+repeated ISO uses 10 repetitions per device, independently of `--iterations`.
+The prototype's `--frame-duration` and `--iso-repeats` options are not exposed
+by the integrated CLI. Dual tests use both fixed PIDs, not the GUI's
+single-device serial/bus/address selectors. Connect only one DUT pair.
+
+| Test | Purpose |
+|---|---|
+| `dual_queued_bulk` | Run queued bulk workloads on both devices |
+| `dual_queued_control` | Run queued control workloads on both devices |
+| `dual_mixed_traffic` | Run control on one device and bulk on the other, then swap roles |
+| `dual_cancel_traffic` | Run cancellation on one device alongside bulk on the other, then swap roles |
+| `dual_endpoint_matrix` | Exercise coordinated pairs of advertised endpoint profiles |
+| `dual_halt_clear_sweep` | Exercise halt/clear checks across eligible profiles on both devices |
+| `bulk_multipacket_randomization` | Exercise boundary and seeded random bulk lengths on both devices |
+| `control_length_randomization` | Exercise boundary and seeded random control lengths on both devices |
+| `interrupt_length_randomization` | Exercise varied lengths across advertised interrupt profiles on both devices |
+| `iso_repeated_loopback` | Repeat the existing isolated ISO loopback on both devices |
+| `dual_interrupt_registers` | Run the existing interrupt-register checks on both devices |
+| `dual_frame_numbers` | Run the existing frame-number checks on both devices |
+| `dual_soak` | Run timed loopback workloads on both devices |
+
+Test identifiers remain stable for saved settings and report consumers.
+The four identifiers without a `dual_` prefix also open both devices.
+**Select compatible tests** does not select any of these opt-in cases.
+
+### Non-ISO run
+
+```powershell
+py -3.12 -u .\usb_stress.py --profile cst1 --vendor-id 0x0424 --product-id 0x0007 --tests dual_queued_bulk,dual_queued_control,dual_mixed_traffic,dual_cancel_traffic,dual_endpoint_matrix,dual_halt_clear_sweep,bulk_multipacket_randomization,control_length_randomization,interrupt_length_randomization,dual_interrupt_registers,dual_frame_numbers,dual_soak --iterations 1 --duration 300 --queue-depth 8 --timeout-ms 5000 --report dual_results.json
+```
+
+With WinUSB on both devices, run separately:
+
+```powershell
+py -3.12 -u .\usb_stress.py --profile cst1 --vendor-id 0x0424 --product-id 0x0007 --tests iso_repeated_loopback --report dual_iso.json
+```
+
+Each case opens both devices, runs coordinated workers, reports per-device
+results and host workload overlap, and closes both handles. Failures do not stop
+subsequent cases. Host overlap does not prove bus-level arbitration. Endpoint
+pairings are derived from advertised profiles, not simultaneous activation of all
+physical endpoints. Bulk multi-packet checks use source/sink accounting, not
+multi-packet echo. ISO remains isolated 512-byte transfers, not streaming or HBW.
+Explicit toggle/skip, async wakeup, DMA base sweep, address assignment, HIRD,
+chirp failures and OCP-specific length coverage remain outside this extension.
+GUI stop may force termination while workers are in blocking USB calls or soak;
+cleanup and report completion are then not guaranteed.
+
+### Running all tests from PowerShell (dual MCU)
+
+Run from the repository directory after recovery, with the recovery GUI closed
+and no other stress processes running. Install dependencies if needed:
+
+```powershell
+py -3.12 -m pip install -r requirements.txt
+```
+
+Use libusbK for both devices (0424:0007 and 0424:0008). The following script
+runs 17 single-device cases per device and 12 dual-device cases (46 case invocations).
+Single-device cases run independently and sequentially to isolate port resets;
+dual-device cases coordinate both devices. Each case has its own JSON report and
+live console log. A nonzero exit code is recorded and does not stop the script.
+The three soak stages each run for 180 seconds (nine minutes total soak time,
+plus other test and setup time). Single-device and dual-device frame sampling is five
+seconds. ISO is excluded and documented separately below. This longer regression uses
+180-second soak stages; the preceding non-ISO example uses a 300-second soak.
+
+```powershell
+$stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+$dir = New-Item -ItemType Directory -Force -Path "results\All_$stamp"
+$singleTests = 'descriptors,control,bulk,loopback,halt,alternate,duplex,chapter9,queued_bulk,queued_control,cancel,endpoint_sweep,length_randomization,interrupt_registers,frame_numbers,port_cycle,soak'.Split(',')
+$dualTests = 'dual_queued_bulk,dual_queued_control,dual_mixed_traffic,dual_cancel_traffic,dual_endpoint_matrix,dual_halt_clear_sweep,bulk_multipacket_randomization,control_length_randomization,interrupt_length_randomization,dual_interrupt_registers,dual_frame_numbers,dual_soak'.Split(',')
+function Invoke-StressCase($label, $usbPid, $test, $seconds) {
+    $base = Join-Path $dir.FullName "${label}_${test}"
+    Write-Host "`n========== $label : $test =========="
+    py -3.12 -u .\usb_stress.py --profile cst1 --vendor-id 0x0424 --product-id $usbPid --tests $test --iterations 1 --duration $seconds --queue-depth 8 --timeout-ms 5000 --sweep-pairing any --sweep-traffic all --report "$base.json" 2>&1 | Tee-Object -FilePath "$base.log"
+    $rc = $LASTEXITCODE
+    Write-Host "RESULT: $label $test exit=$rc"
+    Add-Content -Path (Join-Path $dir.FullName 'summary.csv') -Value "$label,$test,$rc"
+}
+Set-Content -Path (Join-Path $dir.FullName 'summary.csv') -Value 'device,test,exit_code'
+foreach ($mcu in 0,1) {
+    $usbPid = if ($mcu -eq 0) { '0x0007' } else { '0x0008' }
+    foreach ($test in $singleTests) {
+        $seconds = if ($test -eq 'soak') { 180 } else { 5 }
+        Invoke-StressCase "MCU$mcu" $usbPid $test $seconds
+    }
+}
+foreach ($test in $dualTests) {
+    $seconds = if ($test -eq 'dual_soak') { 180 } else { 5 }
+    Invoke-StressCase 'Dual' '0x0007' $test $seconds
+}
+```
+
+An exit code of zero indicates success; inspect the JSON for per-device details.
+If a reset disrupts the other device, restore stress mode before continuing or
+rerun affected cases. This script does not automatically perform recovery.
+
+### Running single-device tests only
+
+Use the script above without the final `foreach ($test in $dualTests)` loop.
+For one single-device test on MCU1, for example:
+
+```powershell
+py -3.12 -u .\usb_stress.py --profile cst1 --vendor-id 0x0424 --product-id 0x0008 --tests soak --duration 180 --report mcu1_soak.json
+```
+
+### Running dual-device tests only
+
+Use the non-ISO command above, or omit the single-device MCU loop from the
+full script. The PID argument is a CLI selector; dual-device cases open both
+fixed device PIDs. Do not mix single-device and dual-device names in
+one CLI invocation. For a quick smoke test:
+
+```powershell
+py -3.12 -u .\usb_stress.py --profile cst1 --vendor-id 0x0424 --product-id 0x0007 --tests dual_queued_bulk,dual_queued_control,dual_mixed_traffic --iterations 1 --timeout-ms 5000 --report dual_quick.json
+```
+
+### Running ISO tests with WinUSB
+
+Stop all stress processes and bind only the two target devices to WinUSB (not
+the hub or host controller). Confirm both are in stress mode. Run the single-device
+ISO case for each device and the repeated dual-device case separately:
+
+```powershell
+foreach ($usbPid in '0x0007','0x0008') {
+    py -3.12 -u .\usb_stress.py --profile cst1 --vendor-id 0x0424 --product-id $usbPid --tests iso_loopback --report "iso_$usbPid.json"
+}
+py -3.12 -u .\usb_stress.py --profile cst1 --vendor-id 0x0424 --product-id 0x0007 --tests iso_repeated_loopback --report dual_iso.json
+```
+
+The single-device case transfers one 512-byte packet per direction; the dual-device
+case repeats it ten times per device. Restore libusbK before non-ISO regression.
+
+### Coverage scope and validation status
+
+These are implemented host-side scenarios, not measured RTL coverage or a
+completed FPGA regression. Endpoint-pair counts depend on the profiles advertised
+by the installed firmware; a fixed count is not guaranteed.
+
+| Coverage item | Added scenarios | Scope |
+|---|---|---|
+| #2 - Dual-device concurrent EP | Queued bulk, queued control, mixed traffic, cancellation and soak | Partial; reports host workload overlap |
+| #3 - EP index sweep, both devices | Coordinated profile pairings and halt/clear sweeps | Partial; advertised profiles, not all endpoints active at once |
+| #5 - Transfer length randomization | Bulk, control and interrupt lengths; repeated ISO loopback | Partial; existing firmware capabilities apply |
+| #9 - Device interrupt status RW | Existing interrupt-register checks on both devices | Partial; not an unrestricted register-access sweep |
+| #10 - Frame number checks | Existing frame-number verification on both devices, including bits 10:5 | Observation only; no frame-number randomization or SOF injection |
+
+The standalone prototype's `dual_queued_bulk`, `dual_queued_control` and
+`dual_mixed_traffic` were reported to pass on FPGA. That result does not qualify
+this integrated CLI/GUI package. All integrated scenarios, GUI execution and
+driver-specific behavior remain pending hardware validation.

@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from usb_stress_config import Settings, CST1_TESTS, GENERIC_TESTS, SOURCE_TESTS, LOOPBACK_TESTS
+from usb_stress_config import Settings, CST1_TESTS, DUAL_TESTS, GENERIC_TESTS, SOURCE_TESTS, LOOPBACK_TESTS
 from usb_stress_runner import Runner
 from usb_stress_discovery import discover_devices
 
@@ -150,13 +150,15 @@ class Application:
         tests = ttk.LabelFrame(setup, text="Tests - unavailable profile/behavior cases are disabled", padding=8)
         tests.pack(fill="x")
         self.test_buttons = {}
-        for index, name in enumerate(CST1_TESTS):
+        for index, name in enumerate(CST1_TESTS + DUAL_TESTS):
             variable = tk.BooleanVar()
             self.test_variables[name] = variable
             label = "iso_loopback (HTG, 512 B)" if name == "iso_loopback" else name
             editor = ttk.Checkbutton(tests, text=label, variable=variable)
             editor.grid(row=index // 4, column=index % 4, sticky="w", padx=15, pady=3)
             self.test_buttons[name] = editor
+        ttk.Label(setup, text="Dual-device tests require CST1 and both 0424:0007 and 0424:0008.\n"
+                  "Clear single-device selections first. Run ISO separately with WinUSB.").pack(anchor="w")
         ttk.Label(setup, text="port_cycle is Windows/libusbK only and deliberately disconnects/re-enumerates the device.\n"
                   "It does not establish isolated bus-reset, power-cycle, Linux DMA or full compliance coverage.",
                   foreground="#8b4513").pack(anchor="w", pady=6)
@@ -248,7 +250,7 @@ class Application:
 
     def compatible(self) -> set[str]:
         if self.variables["profile"].get() == "cst1":
-            return set(CST1_TESTS) - ({"port_cycle"} if sys.platform != "win32" else set())
+            return set(CST1_TESTS + DUAL_TESTS) - ({"port_cycle"} if sys.platform != "win32" else set())
         excluded = (LOOPBACK_TESTS if self.variables["behavior"].get() == "source_sink" else SOURCE_TESTS)
         return set(GENERIC_TESTS) - excluded
 
@@ -271,7 +273,7 @@ class Application:
 
     def select_tests(self) -> None:
         for name, variable in self.test_variables.items():
-            variable.set(name in self.compatible() and name not in ("port_cycle", "endpoint_sweep",
+            variable.set(name in self.compatible() and name not in DUAL_TESTS and name not in ("port_cycle", "endpoint_sweep",
                                                                     "iso_loopback",
                                                                     "interrupt_registers",
                                                                     "frame_numbers"))

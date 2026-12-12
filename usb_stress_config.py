@@ -13,6 +13,11 @@ CST1_TESTS = ("control", "bulk", "loopback", "halt", "alternate", "duplex", "soa
               "chapter9", "queued_bulk", "queued_control", "cancel", "port_cycle", "descriptors",
               "endpoint_sweep", "iso_loopback", "length_randomization", "interrupt_registers",
               "frame_numbers")
+DUAL_TESTS = ("dual_queued_bulk", "dual_queued_control", "dual_mixed_traffic", "dual_cancel_traffic",
+              "dual_endpoint_matrix", "dual_halt_clear_sweep", "bulk_multipacket_randomization",
+              "control_length_randomization", "interrupt_length_randomization", "iso_repeated_loopback",
+              "dual_interrupt_registers", "dual_frame_numbers", "dual_soak")
+
 GENERIC_TESTS = ("descriptors", "bulk", "loopback", "halt", "alternate", "duplex",
                  "soak", "queued_bulk")
 SOURCE_TESTS = {"bulk", "halt", "alternate", "duplex", "queued_bulk"}
@@ -93,11 +98,16 @@ class Settings:
             value = getattr(self, name)
             if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value <= 86400:
                 raise ValueError(f"{name} must be finite and between 0 and 86400 seconds")
-        supported = CST1_TESTS if self.profile == "cst1" else GENERIC_TESTS
+        supported = CST1_TESTS + DUAL_TESTS if self.profile == "cst1" else GENERIC_TESTS
         if (not isinstance(self.tests, list) or not self.tests
                 or any(not isinstance(test, str) or test not in supported for test in self.tests)
                 or len(set(self.tests)) != len(self.tests)):
             raise ValueError(f"Select unique supported tests: {', '.join(supported)}")
+        if set(self.tests) & set(DUAL_TESTS):
+            if not set(self.tests) <= set(DUAL_TESTS):
+                raise ValueError("Run dual-device tests separately from single-device tests")
+            if self.vendor_id != 0x0424 or self.product_id not in (7, 8):
+                raise ValueError("Dual tests require CST1 VID 0424 and PID 0007 or 0008")
         if (not isinstance(self.sizes, list) or not self.sizes
                 or any(type(size) is not int or not 1 <= size <= 1048576 for size in self.sizes)):
             raise ValueError("sizes must contain integers in 1..1048576")
